@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Decimal, getcontext
 import math
 from pathlib import Path
 import sys
@@ -19,9 +19,9 @@ from quant_edge.market_state import (  # noqa: E402
 def book(
     timestamp: int,
     bid: str = "99",
-    bid_qty: int = 5,
+    bid_qty: int | Decimal = 5,
     ask: str = "101",
-    ask_qty: int = 5,
+    ask_qty: int | Decimal = 5,
     sequence: int | None = None,
 ) -> BookSnapshot:
     return BookSnapshot(
@@ -30,6 +30,18 @@ def book(
         asks=(BookLevel(Decimal(ask), ask_qty),),
         sequence=sequence,
     )
+
+
+class _FailingOnceCalculator(MarketStateCalculator):
+    fail_next_volatility_update = False
+
+    def _update_volatility(
+        self, mid: Decimal, timestamp_ns: int
+    ) -> tuple[float | None, int, bool]:
+        if self.fail_next_volatility_update:
+            self.fail_next_volatility_update = False
+            raise ArithmeticError("injected calculation failure")
+        return super()._update_volatility(mid, timestamp_ns)
 
 
 class BookSnapshotTests(unittest.TestCase):
@@ -47,13 +59,23 @@ class BookSnapshotTests(unittest.TestCase):
                 (BookLevel(Decimal("101"), 1),),
             )
 
+    def test_accepts_fractional_quantity_without_float_conversion(self) -> None:
+        level = BookLevel(Decimal("99"), Decimal("0.125"))
+        self.assertEqual(level.quantity, Decimal("0.125"))
+
 
 class MarketStateTests(unittest.TestCase):
     def test_config_rejects_invalid_horizons_and_thresholds(self) -> None:
         with self.assertRaises(ValueError):
             MarketStateConfig(momentum_lookback=0)
         with self.assertRaises(ValueError):
+            MarketStateConfig(momentum_lookback=10**400)
+        with self.assertRaises(ValueError):
+            MarketStateConfig(decimal_precision=0)
+        with self.assertRaises(ValueError):
             MarketStateConfig(shock_z_score=float("nan"))
+        with self.assertRaises(ValueError):
+            MarketStateConfig(shock_z_score=10**400)
         with self.assertRaises(ValueError):
             MarketStateConfig(shock_z_score=True)
 
@@ -62,6 +84,31 @@ class MarketStateTests(unittest.TestCase):
         self.assertEqual(result.mid_price, Decimal("100"))
         self.assertEqual(result.microprice, Decimal("100.5"))
         self.assertEqual(result.order_book_imbalance, 0.5)
+
+    def test_decimal_outputs_do_not_depend_on_ambient_context(self) -> None:
+        snapshot = book(1, bid="99.99", ask="100.03", bid_qty=3, ask_qty=1)
+        original_precision = getcontext().prec
+        try:
+            getcontext().prec = 2
+            low_context_result = MarketStateCalculator().update(snapshot)
+            getcontext().prec = 50
+            high_context_result = MarketStateCalculator().update(snapshot)
+        finally:
+            getcontext().prec = original_precision
+        self.assertEqual(low_context_result, high_context_result)
+        self.assertEqual(low_context_result.mid_price, Decimal("100.01"))
+
+    def test_decimal_overflow_fails_safely_without_advancing_state(self) -> None:
+        calculator = MarketStateCalculator()
+        reference = MarketStateCalculator()
+        first, normal_second = book(1), book(2)
+        calculator.update(first)
+        reference.update(first)
+
+        with self.assertRaises(MarketDataError):
+            calculator.update(book(2, bid="8e999999", ask="9e999999"))
+
+        self.assertEqual(calculator.update(normal_second), reference.update(normal_second))
 
     def test_order_flow_imbalance_for_best_bid_improvement(self) -> None:
         calculator = MarketStateCalculator()
@@ -74,6 +121,28 @@ class MarketStateTests(unittest.TestCase):
         calculator.update(book(1, bid="99", bid_qty=4, ask="103", ask_qty=4))
         result = calculator.update(book(2, bid="99", bid_qty=4, ask="102", ask_qty=4))
         self.assertEqual(result.order_flow_imbalance, -0.25)
+
+    def test_order_flow_imbalance_keeps_integer_depth_precision(self) -> None:
+        calculator = MarketStateCalculator()
+        large_quantity = 10**400
+        calculator.update(
+            book(1, bid="99", bid_qty=large_quantity, ask="103", ask_qty=large_quantity)
+        )
+        result = calculator.update(
+            book(2, bid="100", bid_qty=large_quantity, ask="103", ask_qty=large_quantity)
+        )
+        self.assertEqual(result.order_flow_imbalance, 0.25)
+
+    def test_fractional_quantities_flow_through_market_state(self) -> None:
+        calculator = MarketStateCalculator()
+        calculator.update(
+            book(1, bid="99", bid_qty=Decimal("1.5"), ask="103", ask_qty=Decimal("0.5"))
+        )
+        result = calculator.update(
+            book(2, bid="100", bid_qty=Decimal("1.5"), ask="103", ask_qty=Decimal("0.5"))
+        )
+        self.assertEqual(result.order_book_imbalance, 0.5)
+        self.assertEqual(result.order_flow_imbalance, 0.375)
 
     def test_momentum_and_volatility_are_updated_from_past_snapshots(self) -> None:
         calculator = MarketStateCalculator(
@@ -93,6 +162,33 @@ class MarketStateTests(unittest.TestCase):
         calculator.update(book(1, bid="99", ask="101"))
         result = calculator.update(book(2, bid="98", ask="100"))
         self.assertEqual(result.momentum, -0.01)
+
+    def test_extreme_positive_price_ratio_keeps_volatility_finite(self) -> None:
+        calculator = MarketStateCalculator()
+        calculator.update(book(1, bid="99", ask="101"))
+        result = calculator.update(book(2, bid="1e-1000", ask="3e-1000"))
+        self.assertTrue(math.isfinite(result.ewma_volatility))
+        expected_log_return = math.log(2.0) - 1002 * math.log(10.0)
+        self.assertAlmostEqual(result.ewma_volatility, abs(expected_log_return))
+
+    def test_very_long_timestamp_gap_decays_without_integer_overflow(self) -> None:
+        calculator = MarketStateCalculator(MarketStateConfig(volatility_half_life_ns=1))
+        calculator.update(book(0))
+        result = calculator.update(book(10**400, bid="100", ask="102"))
+        self.assertAlmostEqual(result.ewma_volatility, abs(math.log(101 / 100)))
+
+    def test_calculation_failure_does_not_advance_rolling_state(self) -> None:
+        calculator = _FailingOnceCalculator()
+        reference = MarketStateCalculator()
+        first, second = book(1), book(2, bid="100", ask="102", bid_qty=7)
+        calculator.update(first)
+        reference.update(first)
+
+        calculator.fail_next_volatility_update = True
+        with self.assertRaises(ArithmeticError):
+            calculator.update(second)
+
+        self.assertEqual(calculator.update(second), reference.update(second))
 
     def test_rejects_timestamp_or_sequence_rewind_without_mutation(self) -> None:
         calculator = MarketStateCalculator()

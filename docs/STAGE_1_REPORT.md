@@ -3,11 +3,15 @@
 ## Scope delivered
 
 - Added immutable, validated internal models for book levels and snapshots.
+- Normalized integer quantities to Decimal while allowing fractional quantities,
+  since no official lot-size convention was supplied.
 - Added deterministic calculations for mid-price, top-of-book microprice,
   displayed-depth imbalance, normalized top-of-book order-flow imbalance, and
   snapshot-window momentum.
 - Added event-time EWMA variance of log mid-price returns and a configurable
   volatility-shock flag.
+- Scoped Decimal precision is explicit and configurable; updates compute all
+  features before committing calculator state.
 - Added checks for non-finite/nonpositive prices, malformed depth ordering,
   locked/crossed books, invalid timestamps, and non-increasing timestamps or
   supplied sequence numbers.
@@ -42,7 +46,8 @@ without the official contract would risk inventing behavior.
 
 Environment inspected: Python 3.14.7; pytest, Hypothesis, and NumPy are not
 installed. Stage 1 uses standard-library `unittest` tests. The command
-`python -m unittest discover -s tests -v` passed all 10 tests. The command
+`python -m unittest discover -s tests -v` passed all 18 tests after the
+independent audit corrections. The command
 `python -m compileall -q src tests` also completed successfully.
 
 ```powershell
@@ -52,12 +57,14 @@ python -m unittest discover -s tests -v
 No performance or tournament-compatibility claims are made. Python 3.12 itself
 was not available for execution in this environment.
 
+See [STAGE_1_AUDIT.md](STAGE_1_AUDIT.md) for the independent audit findings and
+remaining integration risks.
+
 ## Known limitations and proposed next stage
 
 This stage has no trade-event model, aggressive-trade imbalance, toxicity or
 markout logic, quote strategy, risk gate, order lifecycle, stale-data guard,
 kill switch, adapter, local simulator, or empirical evaluation. Float-valued
 derived features are deterministic for identical inputs and runtime, but
-cross-platform bit-for-bit guarantees are not claimed. A safe next stage would
-add the strategy and risk decision core after the official interface and
-strategy-specific configuration are supplied or verified.
+cross-platform bit-for-bit guarantees are not claimed. The mutable market-state
+calculator requires serialized single-consumer updates.

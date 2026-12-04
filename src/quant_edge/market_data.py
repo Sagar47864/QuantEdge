@@ -26,15 +26,23 @@ def _require_positive_decimal(value: Decimal, name: str) -> None:
 
 @dataclass(frozen=True, slots=True)
 class BookLevel:
-    """One displayed price level, in exchange-native units after adaptation."""
+    """One displayed price level, in normalized units after adaptation.
+
+    Quantities are stored as Decimal so fractional contracts can be represented
+    without assuming an exchange's lot size. Integer input is normalized for
+    convenience.
+    """
 
     price: Decimal
-    quantity: int
+    quantity: Decimal | int
 
     def __post_init__(self) -> None:
         _require_positive_decimal(self.price, "price")
-        if isinstance(self.quantity, bool) or not isinstance(self.quantity, int) or self.quantity <= 0:
-            raise MarketDataError("quantity must be a positive integer")
+        if isinstance(self.quantity, bool) or not isinstance(self.quantity, (int, Decimal)):
+            raise MarketDataError("quantity must be a positive Decimal or integer")
+        quantity = Decimal(self.quantity) if isinstance(self.quantity, int) else self.quantity
+        _require_positive_decimal(quantity, "quantity")
+        object.__setattr__(self, "quantity", quantity)
 
 
 @dataclass(frozen=True, slots=True)

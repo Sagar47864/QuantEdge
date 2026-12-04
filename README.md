@@ -22,4 +22,6 @@ python -m unittest discover -s tests -v
 ```
 
 See [docs/STAGE_1_REPORT.md](docs/STAGE_1_REPORT.md) for formulas, interface
-gaps, limitations, and exact validation results.
+gaps, limitations, and validation results. See
+[docs/STAGE_1_AUDIT.md](docs/STAGE_1_AUDIT.md) for the independent engineering
+audit and its corrections.

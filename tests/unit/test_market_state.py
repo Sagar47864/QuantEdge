@@ -2,14 +2,10 @@ from __future__ import annotations
 
 from decimal import Decimal, getcontext
 import math
-from pathlib import Path
-import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-from quant_edge.market_data import BookLevel, BookSnapshot, MarketDataError  # noqa: E402
-from quant_edge.market_state import (  # noqa: E402
+from market_maker.market import BookLevel, BookSnapshot, MarketDataError
+from market_maker.market import (
     MarketStateCalculator,
     MarketStateConfig,
     OutOfOrderMarketData,
@@ -153,8 +149,11 @@ class MarketStateTests(unittest.TestCase):
         third = calculator.update(book(3, bid="104", ask="106"))
         self.assertEqual(first.momentum, 0.0)
         self.assertGreater(second.momentum, 0.0)
+        self.assertEqual(second.momentum_observations, 1)
+        self.assertEqual(second.momentum_window, 2)
         self.assertAlmostEqual(second.ewma_volatility, abs(math.log(101 / 100)))
         self.assertGreater(third.momentum, 0.0)
+        self.assertEqual(third.momentum_observations, 2)
         self.assertTrue(third.volatility_shock)
 
     def test_momentum_uses_configured_snapshot_window(self) -> None:

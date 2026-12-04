@@ -74,6 +74,8 @@ class MarketState:
     momentum: float
     ewma_volatility: float
     volatility_shock: bool
+    momentum_observations: int = 0
+    momentum_window: int = 5
 
 
 class MarketStateCalculator:
@@ -189,6 +191,8 @@ class MarketStateCalculator:
             momentum=momentum,
             ewma_volatility=volatility,
             volatility_shock=volatility_shock,
+            momentum_observations=max(0, len(next_mid_history) - 1),
+            momentum_window=self.config.momentum_lookback,
         )
 
         return (

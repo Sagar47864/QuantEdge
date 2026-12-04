@@ -1,0 +1,10 @@
+.git/
+.venv/
+.pytest_cache/
+.hypothesis/
+__pycache__/
+*.py[cod]
+tests/
+docs/
+AI_ASSISTANCE_LOG.md
+requirements-test.txt

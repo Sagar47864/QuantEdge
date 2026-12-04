@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yubi-market-maker"
+version = "0.1.0"
+description = "Deterministic quantitative market-making agent and local simulator"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+yubi-market-maker = "market_maker.main:main"
+
+[dependency-groups]
+test = [
+    "hypothesis==6.170.28",
+    "pytest==9.2.0",
+    "sortedcontainers==2.4.0",
+]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+market_maker = ["analytics/dashboard.html"]
+
+[tool.uv]
+required-version = "==0.13.12"
+default-groups = ["test"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+pythonpath = ["src"]

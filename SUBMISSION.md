@@ -2,7 +2,7 @@
 
 - Candidate name: [enter name]
 - College roll ID: [enter roll ID]
-- Repository: https://github.com/Sagar47864/QuantEdge-
+- Repository: https://github.com/Sagar47864/QuantEdge
 - Submitted revision: [enter the commit SHA selected for submission]
 
 ## 1. Problem definition

@@ -11,6 +11,7 @@ from market_maker.backtesting.scenarios import ScenarioKind
 from market_maker.analytics.dashboard import (
     DEFAULT_AUTH_DATABASE,
     DEFAULT_BENCHMARK_REPORT,
+    issue_reset_code,
     serve_dashboard,
 )
 
@@ -24,8 +25,11 @@ def main() -> None:
         choices=[item.value for item in ScenarioKind],
         default=ScenarioKind.REGIME_CHANGE.value,
     )
-    parser.add_argument("--benchmark", action="store_true")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--benchmark", action="store_true")
+    mode.add_argument("--reset-code", metavar="USERNAME",
+                      help="issue a one-time dashboard password reset code for this account")
+    mode.add_argument(
         "--dashboard",
         action="store_true",
         help="run a fresh simulation, save its trace, then serve the local dashboard",
@@ -42,7 +46,7 @@ def main() -> None:
         "--auth-db",
         type=Path,
         default=DEFAULT_AUTH_DATABASE,
-        help="SQLite file for the local dashboard account",
+        help="SQLite file for local dashboard accounts",
     )
     parser.add_argument(
         "--output",
@@ -50,12 +54,17 @@ def main() -> None:
         default=None,
     )
     args = parser.parse_args()
+    if args.reset_code is not None:
+        try:
+            code = issue_reset_code(args.auth_db, args.reset_code)
+        except ValueError as exc:
+            parser.error(str(exc))
+        print(f"One-time reset code (valid for 15 minutes): {code}")
+        return
     if args.events < 10:
         parser.error("--events must be at least 10")
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
-    if args.benchmark and args.dashboard:
-        parser.error("--dashboard cannot be combined with --benchmark")
 
     if args.benchmark:
         output_path = args.output or DEFAULT_BENCHMARK_REPORT

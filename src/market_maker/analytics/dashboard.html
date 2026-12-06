@@ -18,15 +18,29 @@
   <section class="auth-panel">
     <form id="auth-form">
       <h2 id="auth-title">Sign in</h2>
-      <p>Access the research dashboard on this computer.</p>
+      <p id="auth-description">Access the research dashboard on this computer.</p>
+      <p id="auth-notice" class="auth-notice" role="status" hidden></p>
       <label>Username<input id="username" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}"></label>
-      <label>Password<input id="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
+      <div id="reset-fields" hidden>
+        <label>One-time reset code<input id="reset-code" autocomplete="one-time-code" spellcheck="false" autocapitalize="none" maxlength="32"></label>
+        <details><summary>Get a reset code</summary>
+          <p>From the project folder, run this command in a second PowerShell window using your username.</p>
+          <code id="reset-command">.\.venv\Scripts\python.exe -m market_maker.main --reset-code USERNAME</code>
+          <p>Paste the code above within 15 minutes. If you launched with a custom <code>--auth-db</code>, add that same option to the command.</p>
+        </details>
+      </div>
+      <label><span id="password-label">Password</span><input id="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
       <label id="confirm-row" hidden>Confirm password<input id="confirmation" type="password" autocomplete="new-password" maxlength="1024"></label>
       <label for="captcha-answer">Local CAPTCHA</label>
       <div class="captcha"><span id="captcha-prompt"></span><button type="button" id="new-captcha">New question</button></div>
       <input id="captcha-answer" aria-label="CAPTCHA answer" required inputmode="numeric" autocomplete="off">
       <p id="auth-error" class="error" role="alert" hidden></p>
       <button class="primary" id="auth-submit">Sign in</button>
+      <div id="auth-links" class="auth-links">
+        <a href="#signin">Back to sign in</a>
+        <a href="#signup">Create account</a>
+        <a href="#reset-password">Forgot password?</a>
+      </div>
     </form>
   </section>
 </main>

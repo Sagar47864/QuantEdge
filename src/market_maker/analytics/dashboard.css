@@ -110,6 +110,13 @@ th, td { padding: 9px 13px; border-bottom: 1px solid #edebe5; white-space: nowra
 .auth-panel form { display: grid; width: min(100%, 370px); gap: 13px; }
 .auth-panel h2 { font-size: 29px; }
 .auth-panel .captcha { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.auth-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+.auth-links a, #reset-fields summary { color: var(--violet); font-weight: 600; }
+#reset-fields details { margin-top: 7px; font-size: 13px; }
+#reset-fields summary { cursor: pointer; }
+#reset-fields p { margin-block: 6px; }
+#reset-command { display: block; padding: 9px; background: var(--paper); overflow-wrap: anywhere; user-select: all; }
+.auth-notice { border-left: 3px solid var(--green); padding-left: 9px; color: var(--green); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 1000px) {
   .market-grid { grid-template-columns: 1fr; }

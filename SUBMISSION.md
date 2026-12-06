@@ -15,7 +15,7 @@ The strategy derives fair value from mid, microprice, imbalance, and momentum. A
 
 ## 3. User interface
 
-Market replay runs the selected scenario and strategy, overlays fixed spread P&L, and lets users inspect the price and quote timeline. Executions & risk joins each fill to its matured markout, with inventory, drawdown and CSV export. Run report presents scenario-by-strategy comparisons, matched seed results and simulator assumptions. Local access uses an arithmetic CAPTCHA and an SQLite account with a salted password hash.
+Market replay runs the selected scenario and strategy, overlays fixed spread P&L, and lets users inspect the price and quote timeline. Executions & risk joins each fill to its matured markout, with inventory, drawdown and CSV export. Run report presents scenario-by-strategy comparisons, matched seed results and simulator assumptions. Local accounts use salted password hashes in SQLite, CAPTCHA verification, and single-use codes for password recovery.
 
 ## 4. Architecture and technical implementation
 
@@ -27,7 +27,7 @@ Risk checks include price increments, projected exposure including pending cance
 
 ## 6. Empirical benchmarks
 
-The 208-run evaluation covered eight variants, 13 regimes, two seeds per phase, and 200 events per run. In 14 matched holdout runs, the full strategy averaged −$1.84 net P&L versus −$2.60 for fixed spread, finishing ahead in 11 pairs. The full strategy trailed by $3.76 on average in the two regime change holdouts. Two Python 3.14.7 runs produced byte-identical evaluation JSON. The seed-42 sample returned $5.1030414 net with 13 fills and zero open orders. The complete suite passed with 74 tests and four subtests. The Docker build and run passed.
+The 208-run evaluation covered eight variants, 13 regimes, two seeds per phase, and 200 events per run. In 14 matched holdout runs, the full strategy averaged −$1.84 net P&L versus −$2.60 for fixed spread, finishing ahead in 11 pairs. The full strategy trailed by $3.76 on average in the two regime change holdouts. Two Python 3.14.7 runs produced byte-identical evaluation JSON. The seed-42 sample returned $5.1030414 net with 13 fills and zero open orders. The complete suite passed with 76 tests and four subtests. The Docker build and run passed.
 
 ## 7. Tradeoffs and scalability
 

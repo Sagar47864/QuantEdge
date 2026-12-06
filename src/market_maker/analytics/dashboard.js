@@ -17,8 +17,9 @@ const basis = value => number(value) === null ? "—" : format(number(value) * 1
 const tone = value => number(value) > 0 ? "pos" : number(value) < 0 ? "neg" : "";
 
 let run, baseline, benchmark, benchmarkError, databasePath, selectedCell, replayOptions;
-let traceRows = [], fills = [], captchaId, needsSetup, signedIn = false;
+let traceRows = [], fills = [], captchaId, authMode = "signin", signedIn = false;
 let busy = false, page = "market", authEpoch = 0;
+let returnPage = "market";
 let outputUrl, fillsUrl;
 
 function element(tag, value, css) {
@@ -43,23 +44,45 @@ async function api(path, payload) {
 }
 
 async function captcha() {
+  const epoch = authEpoch;
   captchaId = null;
+  setText("captcha-prompt", "Loading question…");
   byId("auth-submit").disabled = true;
   byId("new-captcha").disabled = true;
   try {
     const data = await api("/api/auth/captcha");
+    if (epoch !== authEpoch) return;
     captchaId = data.challenge_id;
     setText("captcha-prompt", data.prompt);
     byId("captcha-answer").value = "";
   } catch (error) {
-    errorAt("auth-error", error.message);
+    if (epoch === authEpoch) errorAt("auth-error", error.message);
   } finally {
-    byId("new-captcha").disabled = false;
-    byId("auth-submit").disabled = !captchaId;
+    if (epoch === authEpoch) {
+      byId("new-captcha").disabled = false;
+      byId("auth-submit").disabled = !captchaId;
+    }
   }
 }
 
-function showAuth(setup, message = "") {
+const authPages = {
+  signin: ["Sign in", "Access the research dashboard on this computer.", "Sign in"],
+  signup: ["Create your local account", "Choose a username and a password of at least 12 characters. Local accounts share this simulation workspace.", "Create account"],
+  "reset-password": ["Reset your password", "Use your username and a local reset code to choose a new password of at least 12 characters.", "Reset password"]
+};
+
+function updateResetCommand() {
+  const username = byId("username").value;
+  // Only put a validated account name in the copyable shell command.
+  const argument = /^[A-Za-z0-9_.-]{3,32}$/.test(username) ? username : "USERNAME";
+  setText("reset-command", ".\\.venv\\Scripts\\python.exe -m market_maker.main --reset-code=" + argument);
+}
+
+byId("username").addEventListener("input", updateResetCommand);
+
+function showAuth(mode, message = "") {
+  const fromPage = location.hash.slice(1);
+  if (["market", "executions", "benchmark"].includes(fromPage)) returnPage = fromPage;
   authEpoch++;
   signedIn = false;
   run = baseline = benchmark = replayOptions = selectedCell = null;
@@ -67,16 +90,27 @@ function showAuth(setup, message = "") {
   if (outputUrl) URL.revokeObjectURL(outputUrl);
   if (fillsUrl) URL.revokeObjectURL(fillsUrl);
   outputUrl = fillsUrl = null;
-  needsSetup = setup;
+  authMode = mode;
+  const reset = mode === "reset-password", newPassword = mode !== "signin";
+  const [heading, description, submit] = authPages[mode];
+  if (location.hash !== "#" + mode) history.replaceState(null, "", "#" + mode);
   byId("workspace").hidden = true;
   byId("auth").hidden = false;
   byId("auth-form").reset();
-  byId("confirm-row").hidden = !setup;
-  byId("confirmation").required = setup;
-  byId("password").minLength = setup ? 12 : 1;
-  byId("password").autocomplete = setup ? "new-password" : "current-password";
-  setText("auth-title", setup ? "Create your local account" : "Sign in");
-  setText("auth-submit", setup ? "Create account" : "Sign in");
+  byId("auth-links").inert = false;
+  byId("auth-links").querySelectorAll("a").forEach(link => { link.hidden = link.hash === "#" + mode; });
+  byId("confirm-row").hidden = !newPassword;
+  byId("confirmation").required = newPassword;
+  byId("reset-fields").hidden = !reset;
+  byId("reset-code").required = reset;
+  byId("password").minLength = newPassword ? 12 : 1;
+  byId("password").autocomplete = newPassword ? "new-password" : "current-password";
+  byId("auth-notice").hidden = true;
+  setText("password-label", reset ? "New password" : "Password");
+  setText("auth-title", heading);
+  setText("auth-description", description);
+  setText("auth-submit", submit);
+  updateResetCommand();
   errorAt("auth-error", message);
   void captcha();
 }
@@ -88,19 +122,33 @@ byId("auth-form").addEventListener("submit", async event => {
     username: byId("username").value, password: byId("password").value,
     captcha_id: captchaId, captcha_answer: byId("captcha-answer").value.trim()
   };
-  if (needsSetup) {
+  if (authMode !== "signin") {
     fields.confirm_password = byId("confirmation").value;
     if (fields.confirm_password !== fields.password) return errorAt("auth-error", "The passwords do not match.");
   }
+  if (authMode === "reset-password") fields.reset_code = byId("reset-code").value.trim();
+  const epoch = authEpoch;
+  const endpoint = { signin: "login", signup: "signup", "reset-password": "reset" }[authMode];
   byId("auth-submit").disabled = true;
   byId("new-captcha").disabled = true;
+  byId("auth-links").inert = true;
   errorAt("auth-error", "");
   try {
-    const session = await api(needsSetup ? "/api/auth/setup" : "/api/auth/login", fields);
+    const session = await api("/api/auth/" + endpoint, fields);
+    if (epoch !== authEpoch) return;
+    if (endpoint === "reset") {
+      showAuth("signin");
+      byId("username").value = fields.username;
+      setText("auth-notice", "Password updated. Sign in with your new password.");
+      byId("auth-notice").hidden = false;
+      byId("password").focus();
+      return;
+    }
     byId("auth-form").reset();
     await showWorkspace(session.username);
   } catch (error) {
-    if (error.status === 409) return showAuth(false, error.message);
+    if (epoch !== authEpoch) return;
+    byId("auth-links").inert = false;
     errorAt("auth-error", error.message);
     await captcha();
   }
@@ -109,7 +157,7 @@ byId("auth-form").addEventListener("submit", async event => {
 byId("logout").addEventListener("click", async () => {
   try {
     await api("/api/auth/logout", {});
-    showAuth(false);
+    showAuth("signin");
   } catch (error) {
     errorAt("run-error", error.message);
   }
@@ -118,6 +166,7 @@ byId("logout").addEventListener("click", async () => {
 async function showWorkspace(username) {
   const epoch = ++authEpoch;
   signedIn = true;
+  if (Object.hasOwn(authPages, location.hash.slice(1))) history.replaceState(null, "", "#" + returnPage);
   byId("auth").hidden = true;
   byId("workspace").hidden = false;
   setText("account-name", username);
@@ -167,7 +216,11 @@ function refreshPage() {
   renderPage();
 }
 
-window.addEventListener("hashchange", refreshPage);
+window.addEventListener("hashchange", () => {
+  if (signedIn) return refreshPage();
+  const requested = location.hash.slice(1);
+  showAuth(Object.hasOwn(authPages, requested) ? requested : "signin");
+});
 let width = window.innerWidth;
 window.addEventListener("resize", () => {
   if (width === window.innerWidth) return;
@@ -472,7 +525,7 @@ function endRequest() {
 }
 
 function handleError(error) {
-  if (error.status === 401) showAuth(false, "Sign in again to continue.");
+  if (error.status === 401) showAuth("signin", "Sign in again to continue.");
   else errorAt("run-error", error.message);
 }
 
@@ -553,7 +606,10 @@ try {
   const [status, session] = await Promise.all([api("/api/auth/status"), api("/api/auth/session")]);
   databasePath = status.database_path;
   if (session.authenticated) await showWorkspace(session.username);
-  else showAuth(status.setup_required);
+  else {
+    const requested = location.hash.slice(1);
+    showAuth(Object.hasOwn(authPages, requested) ? requested : status.setup_required ? "signup" : "signin");
+  }
 } catch (error) {
-  showAuth(false, error.message);
+  showAuth("signin", error.message);
 }

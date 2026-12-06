@@ -60,7 +60,15 @@ uv run --locked yubi-market-maker --dashboard --events 200 --seed 42 --scenario 
 
 The command writes a fresh trace to `data/dashboard_run.json` and serves it as the saved run. **Load saved run** rereads that file. Use `--output path/to/run.json` to select a different trace path, `--benchmark-report path/to/evaluation.json` to select a comparison report, or `--port` to select a port. Stop the loopback server with Ctrl+C.
 
-On first launch, create a local username and password and answer the on-page arithmetic CAPTCHA. Later launches show the sign-in form. Passwords are stored as salted scrypt hashes in SQLite; plain-text passwords are not stored. There is no email service, so the CAPTCHA is a local verification step and does not verify an email address or external identity. The default account database is `data/dashboard_users.sqlite3` relative to the launch directory. The server prints its absolute path at startup, and the Run report page displays it. Use `--auth-db path/to/accounts.sqlite3` to choose another file.
+On first launch, create a local username and password and answer the arithmetic CAPTCHA. On later launches, select **Create account** on the sign-in page to register another username. Accounts share the simulation workspace and have individual passwords stored as salted scrypt hashes. The default SQLite database is `data/dashboard_users.sqlite3` relative to the launch directory. The server prints its absolute path at startup, and Run report displays it. Use `--auth-db path/to/accounts.sqlite3` to choose another file.
+
+**Forgot your password?** Select **Forgot password?** on the sign-in page and enter your username. Expand **Get a reset code** and run the displayed command in a second PowerShell window from the project folder. For example, replace `YOUR_USERNAME` here:
+
+```powershell
+.\.venv\Scripts\python.exe -m market_maker.main --reset-code=YOUR_USERNAME
+```
+
+If the server uses a custom `--auth-db`, use the same database path with this command. Paste the code into the reset page, enter and confirm a new password, and answer the CAPTCHA. The latest code works once for that username and expires after 15 minutes. After a successful reset, sign in again. Accounts created by earlier versions can use this flow immediately after restarting the updated dashboard.
 
 1. **Market replay** runs any of the 13 seeded scenarios with any of the 8 strategy variants. Run a replay to overlay the fixed spread baseline, use the range controls to focus on a part of the trace, or change the quote view to inspect fair value, microprice, and reservation price. Replays stay in memory and the active run can be downloaded as JSON.
 2. **Executions & risk** plots spread capture versus signed markout for fills whose markouts matured. Filter the blotter by side, export the selection as CSV, and inspect inventory, imbalance, toxicity, capture and drawdown. Markouts are joined to fills by execution ID.

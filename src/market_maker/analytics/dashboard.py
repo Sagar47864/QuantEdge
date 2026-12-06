@@ -19,6 +19,7 @@ from importlib.resources import files
 
 SESSION_TTL = timedelta(hours=8)
 CAPTCHA_TTL = timedelta(minutes=5)
+RESET_CODE_TTL = timedelta(minutes=15)
 MAX_REQUEST_BYTES = 16_384
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 DEFAULT_AUTH_DATABASE = Path("data/dashboard_users.sqlite3")
@@ -52,6 +53,37 @@ def _initialize_database(path: Path) -> None:
             )
             """
         )
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS dashboard_password_resets (
+                   username_key TEXT PRIMARY KEY,
+                   code_digest BLOB NOT NULL,
+                   expires_at INTEGER NOT NULL
+               )"""
+        )
+
+
+def issue_reset_code(path: Path, username: str) -> str:
+    """Issue a single-use secret to an operator with local database access."""
+    if not path.is_file():
+        raise ValueError(f"Account database does not exist at {path.resolve()}.")
+    _initialize_database(path)
+    key = username.casefold()
+    code = secrets.token_urlsafe(24)
+    with sqlite3.connect(path, timeout=5) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if not connection.execute(
+            "SELECT 1 FROM dashboard_users WHERE username_key = ?", (key,)
+        ).fetchone():
+            raise ValueError("No local account has that username in this database.")
+        connection.execute(
+            """INSERT INTO dashboard_password_resets (username_key, code_digest, expires_at)
+               VALUES (?, ?, ?)
+               ON CONFLICT(username_key) DO UPDATE SET
+                   code_digest = excluded.code_digest, expires_at = excluded.expires_at""",
+            (key, hashlib.sha256(code.encode("ascii")).digest(),
+             int((_utc_now() + RESET_CODE_TTL).timestamp())),
+        )
+    return code
 
 
 def _is_loopback(host: str) -> bool:
@@ -98,7 +130,8 @@ def create_dashboard_server(
     replay_slot = threading.BoundedSemaphore(1)
     auth_lock = threading.RLock()
     captchas: dict[str, tuple[int, str, datetime]] = {}
-    sessions: dict[str, tuple[str, datetime]] = {}
+    # The salt changes on reset. Checking it also revokes sessions in other server processes.
+    sessions: dict[str, tuple[str, bytes, datetime]] = {}
 
     def account_exists() -> bool:
         with sqlite3.connect(database_path, timeout=5) as connection:
@@ -132,10 +165,10 @@ def create_dashboard_server(
             and str(expected) == answer.strip()
         )
 
-    def create_session(username: str) -> str:
+    def create_session(username: str, password_salt: bytes) -> str:
         token = secrets.token_urlsafe(32)
         with auth_lock:
-            sessions[token] = (username, _utc_now() + SESSION_TTL)
+            sessions[token] = (username, password_salt, _utc_now() + SESSION_TTL)
         return token
 
     def session_user(cookie_header: str | None) -> tuple[str, str] | None:
@@ -153,10 +186,20 @@ def create_dashboard_server(
             session = sessions.get(token)
             if session is None:
                 return None
-            if session[1] <= now:
+            if session[2] <= now:
                 sessions.pop(token, None)
                 return None
-            return token, session[0]
+        username, salt, _ = session
+        with sqlite3.connect(database_path, timeout=5) as connection:
+            valid = connection.execute(
+                "SELECT 1 FROM dashboard_users WHERE username_key = ? AND password_salt = ?",
+                (username.casefold(), salt),
+            ).fetchone()
+        if not valid:
+            with auth_lock:
+                sessions.pop(token, None)
+            return None
+        return token, username
 
     class DashboardHandler(BaseHTTPRequestHandler):
         server_version = "YubiAnalytics/2.0"
@@ -229,7 +272,7 @@ def create_dashboard_server(
                 self._send_json(400, {"error": str(exc) or "Invalid JSON request."})
                 return
 
-            if route in {"/api/auth/setup", "/api/auth/login"}:
+            if route in {"/api/auth/setup", "/api/auth/signup", "/api/auth/login", "/api/auth/reset"}:
                 if not consume_captcha(
                     payload.get("captcha_id"),
                     payload.get("captcha_answer"),
@@ -237,8 +280,10 @@ def create_dashboard_server(
                 ):
                     self._send_json(400, {"error": "CAPTCHA answer is incorrect or expired."})
                     return
-                if route == "/api/auth/setup":
-                    self._setup(payload)
+                if route in {"/api/auth/setup", "/api/auth/signup"}:
+                    self._register(payload, first_account_only=route == "/api/auth/setup")
+                elif route == "/api/auth/reset":
+                    self._reset_password(payload)
                 else:
                     self._login(payload)
                 return
@@ -310,24 +355,36 @@ def create_dashboard_server(
                 raise ValueError("Request body must be a JSON object.")
             return decoded
 
-        def _setup(self, payload: dict[str, object]) -> None:
+        def _new_credentials(self, payload: dict[str, object]) -> tuple[str, str] | None:
             username = payload.get("username")
             password = payload.get("password")
             confirm = payload.get("confirm_password")
             if not isinstance(username, str) or not USERNAME_RE.fullmatch(username):
                 self._send_json(400, {"error": "Username must be 3–32 letters, digits, dots, dashes, or underscores."})
-                return
+                return None
             if not isinstance(password, str) or not 12 <= len(password) <= 1024:
                 self._send_json(400, {"error": "Use a password between 12 and 1024 characters."})
-                return
+                return None
             if password != confirm:
                 self._send_json(400, {"error": "The passwords do not match."})
+                return None
+            try:
+                password.encode("utf-8")
+            except UnicodeEncodeError:
+                self._send_json(400, {"error": "Use valid Unicode characters in the password."})
+                return None
+            return username, password
+
+        def _register(self, payload: dict[str, object], *, first_account_only: bool) -> None:
+            credentials = self._new_credentials(payload)
+            if credentials is None:
                 return
+            username, password = credentials
             with auth_lock:
                 try:
                     with sqlite3.connect(database_path, timeout=5) as connection:
                         connection.execute("BEGIN IMMEDIATE")
-                        if connection.execute("SELECT 1 FROM dashboard_users LIMIT 1").fetchone():
+                        if first_account_only and connection.execute("SELECT 1 FROM dashboard_users LIMIT 1").fetchone():
                             self._send_json(409, {"error": "An account is already set up. Sign in instead."})
                             return
                         salt = secrets.token_bytes(16)
@@ -347,7 +404,34 @@ def create_dashboard_server(
                 except sqlite3.IntegrityError:
                     self._send_json(409, {"error": "That username is already in use."})
                     return
-            self._complete_login(username)
+            self._complete_login(username, salt)
+
+        def _reset_password(self, payload: dict[str, object]) -> None:
+            credentials = self._new_credentials(payload)
+            if credentials is None:
+                return
+            username, password = credentials
+            code = payload.get("reset_code")
+            if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32}", code):
+                self._send_json(400, {"error": "The reset code is invalid or expired."})
+                return
+            key = username.casefold()
+            with sqlite3.connect(database_path, timeout=5) as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                consumed = connection.execute(
+                    """DELETE FROM dashboard_password_resets
+                       WHERE username_key = ? AND code_digest = ? AND expires_at > ?""",
+                    (key, hashlib.sha256(code.encode("ascii")).digest(), int(_utc_now().timestamp())),
+                )
+                if consumed.rowcount != 1:
+                    self._send_json(400, {"error": "The reset code is invalid or expired."})
+                    return
+                salt = secrets.token_bytes(16)
+                connection.execute(
+                    "UPDATE dashboard_users SET password_salt = ?, password_hash = ? WHERE username_key = ?",
+                    (salt, _password_digest(password, salt), key),
+                )
+            self._send_json(200, {"password_reset": True})
 
         def _login(self, payload: dict[str, object]) -> None:
             username = payload.get("username")
@@ -373,10 +457,10 @@ def create_dashboard_server(
                     "UPDATE dashboard_users SET last_login_at = ? WHERE username_key = ?",
                     (_utc_now().isoformat(), username.casefold()),
                 )
-            self._complete_login(stored_username)
+            self._complete_login(stored_username, salt)
 
-        def _complete_login(self, username: str) -> None:
-            token = create_session(username)
+        def _complete_login(self, username: str, salt: bytes) -> None:
+            token = create_session(username, salt)
             self._send_json(
                 200,
                 {"authenticated": True, "username": username},

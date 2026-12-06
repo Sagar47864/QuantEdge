@@ -41,7 +41,7 @@ def test_auth_gate_captcha_and_sqlite_account_lifecycle(tmp_path: Path) -> None:
     thread.start()
     base_url = f"http://127.0.0.1:{server.server_address[1]}"
     opener = build_opener(HTTPCookieProcessor(CookieJar()))
-    password = "local-dashboard-example-passphrase"
+    password = "local-dashboard-example-passphrase-\u2603"
     try:
         status, auth_status, _ = _request(opener, f"{base_url}/api/auth/status")
         assert status == 200
@@ -68,7 +68,7 @@ def test_auth_gate_captcha_and_sqlite_account_lifecycle(tmp_path: Path) -> None:
                 "password": password,
                 "confirm_password": password,
                 "captcha_id": captcha_id,
-                "captcha_answer": "wrong",
+                "captcha_answer": "\u00e9",
             },
         )
         assert wrong_status == 400

@@ -27,7 +27,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-market_maker = ["analytics/dashboard.html"]
+market_maker = ["analytics/dashboard.html", "analytics/dashboard.css", "analytics/dashboard.js", "analytics/charts.js"]
 
 [tool.uv]
 required-version = "==0.13.12"

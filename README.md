@@ -58,13 +58,24 @@ Run a fresh seeded simulation and open the local dashboard at <http://127.0.0.1:
 uv run --locked yubi-market-maker --dashboard --events 200 --seed 42 --scenario regime_change
 ```
 
-The command rewrites `tests/results/sample_run.json` with the simulation summary and event trace, then serves it to the dashboard. Use **Refresh data** to reload that JSON after replacing it with another run. `--output path/to/run.json` selects a different output file; `--port` selects a port. `--host` accepts loopback addresses only. Stop the server with Ctrl+C.
+The command writes a fresh trace to `data/dashboard_run.json` and serves it as the saved run. **Load saved run** rereads that file. Use `--output path/to/run.json` to select a different trace path, `--benchmark-report path/to/evaluation.json` to select a comparison report, or `--port` to select a port. Stop the loopback server with Ctrl+C.
 
 On first launch, create a local username and password and answer the on-page arithmetic CAPTCHA. Later launches show the sign-in form. Passwords are stored as salted scrypt hashes in SQLite; plain-text passwords are not stored. There is no email service, so the CAPTCHA is a local verification step and does not verify an email address or external identity. The default account database is `data/dashboard_users.sqlite3` relative to the launch directory. The server prints its absolute path at startup, and the Run report page displays it. Use `--auth-db path/to/accounts.sqlite3` to choose another file.
 
-The dashboard has three pages: **Overview** for price, quote and P&amp;L movement; **Executions &amp; risk** for the actual simulated fill blotter, inventory, imbalance, spread capture and adverse-selection measures; and **Run report** for evaluator metrics, assumptions and account database location. The authenticated server is restricted to a loopback address.
+1. **Market replay** runs any of the 13 seeded scenarios with any of the 8 strategy variants. Run a replay to overlay the fixed spread baseline, use the range controls to focus on a part of the trace, or change the quote view to inspect fair value, microprice, and reservation price. Replays stay in memory and the active run can be downloaded as JSON.
+2. **Executions & risk** plots spread capture versus signed markout for fills whose markouts matured. Filter the blotter by side, export the selection as CSV, and inspect inventory, imbalance, toxicity, capture and drawdown. Markouts are joined to fills by execution ID.
+3. **Run report** compares each strategy to fixed spread in development and holdout regimes. The matrix matches results by phase, scenario, seed and event count. Select a cell to see both P&L values for each matched seed. The page also shows active run metrics, cash and equity, model assumptions, and the SQLite account database address.
 
-![QuantEdge dashboard preview](docs/dashboard-preview.png)
+![Market replay with a fixed spread overlay for seed 42](tests/results/market-replay.png)
+
+<details>
+<summary>Executions and benchmark screenshots</summary>
+
+![Execution quality scatter plot, inventory and fill blotter for the seeded run](tests/results/execution-analysis.png)
+
+![Holdout matrix showing paired net P&amp;L differences from the fixed spread baseline](tests/results/benchmark-analysis.png)
+
+</details>
 
 If PowerShell reports that `uv` is not recognized, run the local launcher in this checkout, when present:
 
@@ -72,20 +83,20 @@ If PowerShell reports that `uv` is not recognized, run the local launcher in thi
 .\.venv\Scripts\uv.exe run --locked yubi-market-maker --dashboard --events 200 --seed 42 --scenario regime_change
 ```
 
-The dashboard uses Python's standard library and browser-native SVG. Missing metrics are left blank with an explanation. All chart values come from the selected seeded simulation output; they are synthetic simulator results, not live trading results.
+The dashboard uses Python's standard library and browser-native SVG. Missing metrics display as unavailable. Positive fill markout indicates favorable movement from the fill price to the mid at the configured maturity. Quote uptime counts market events with at least one executable resting order at the simulated venue after event processing.
 
 ## Tests and evaluation
 
 ```powershell
 uv run --locked pytest -q
-uv run --locked yubi-market-maker --benchmark
+uv run --locked yubi-market-maker --benchmark --events 200
 ```
 
 The benchmark compares fixed, inventory-aware, microprice-aware, and full strategy variants with ablations over seeded development and out-of-sample synthetic scenarios. It reports net and gross PnL, fees, drawdown and daily loss, fills/rejections, spread capture, inventory use, holding time, adverse markout, quote uptime, cancels, duplicate/out-of-order reports, and simulated latency. Results are written to `tests/results/quantitative_evaluation.json`.
 
-The 208-run benchmark uses 200 events per run, six development regimes and seven holdout regimes, two fixed seeds per phase, and eight variants. The complete strategy's mean holdout net PnL was `-1.83520246` (14 runs); its fixed-spread baseline mean was `-2.60233963`. The complete strategy's result range included losses through `-14.687441`; the evaluation is not a profitability claim. Repeating the benchmark produced an identical SHA-256 artifact: `0711427B5CFD5F7B2E5B15E4BA68EA0DB8130723281216CE3D3FD0B895944088`.
+The 208-run benchmark uses 200 events per run, six development regimes and seven holdout regimes, two fixed seeds per phase, and eight variants. Across 14 matched holdout runs, the full strategy averaged **−$1.84** after fees and the fixed spread baseline averaged **−$2.60**. The full strategy finished ahead in 11 of 14 pairs, with a mean paired advantage of **$0.77**. It trailed the baseline by **$3.76** on average in the two regime change holdouts. Repeating the benchmark with Python 3.14.7 produced the same SHA-256, `18914D340BD83810508CDE42A8FDDC02CE91E3BF5934721913E86718AB086D53`.
 
-These metrics are evaluated on the simulator's explicit assumptions. In particular, queue position, market impact, latency distributions, and fill probabilities are simplified; no claim of statistical significance or tournament profitability follows from a local run.
+Paired runs use the same market event stream and venue configuration. Strategy actions affect which random draws the venue consumes. Acknowledgement and fill report percentiles describe simulated transport time. Decision latency and throughput require separate profiling. Queue position, market impact and fill probabilities are simplified, and the holdout sample is too small to establish statistical significance or tournament profitability.
 
 ## Container
 

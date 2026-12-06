@@ -19,6 +19,7 @@ from market_maker.execution import (
     SimulatedExchangeConfig,
 )
 from market_maker.market import MarketStateCalculator
+from market_maker.execution.models import OrderState
 from market_maker.risk import RiskLimits, RiskManager
 from market_maker.strategy import (
     AvellanedaStoikovConfig,
@@ -233,7 +234,7 @@ def run_one(
     trace_spread_capture = Decimal(0)
     trace_peak_equity = INITIAL_CASH
     start_timestamp_ns = events[0].snapshot.timestamp_ns
-    running_adverse_markouts: list[Decimal] = []
+    running_adverse_total = Decimal(0)
 
     def record_new_trace_fills() -> None:
         nonlocal trace_spread_capture
@@ -258,7 +259,13 @@ def run_one(
 
     for event in events:
         step = agent.on_market_event(event)
-        if agent.execution.active_orders:
+        # Pending submissions reserve risk capacity but cannot yet execute.
+        resting_orders = [
+            order for order in exchange.orders.values()
+            if order.state in {OrderState.OPEN, OrderState.PARTIALLY_FILLED}
+            and order.remaining_quantity > 0
+        ]
+        if resting_orders:
             quote_events += 1
         for result in step.submissions:
             intent_count += 1
@@ -275,7 +282,7 @@ def run_one(
                 if observation.execution_id in seen_markout_ids:
                     continue
                 seen_markout_ids.add(observation.execution_id)
-                running_adverse_markouts.append(observation.adverse_fraction)
+                running_adverse_total += observation.adverse_fraction
                 markout_values.append(observation.adverse_fraction)
                 trace_markouts.append(
                     {
@@ -290,11 +297,8 @@ def run_one(
 
             state = step.market_state
             decision = step.decision
-            active_orders = tuple(
-                order for order in exchange.orders.values() if order.is_active
-            )
-            active_bids = [order.price for order in active_orders if order.side.value == "buy"]
-            active_asks = [order.price for order in active_orders if order.side.value == "sell"]
+            active_bids = [order.price for order in resting_orders if order.side.value == "buy"]
+            active_asks = [order.price for order in resting_orders if order.side.value == "sell"]
             equity = exchange.portfolio.equity
             trace_peak_equity = max(trace_peak_equity, equity)
             drawdown = (
@@ -324,8 +328,8 @@ def run_one(
                     "drawdown_fraction": str(drawdown),
                     "cumulative_spread_capture": str(trace_spread_capture),
                     "average_adverse_markout_fraction": (
-                        str(sum(running_adverse_markouts, Decimal(0)) / len(running_adverse_markouts))
-                        if running_adverse_markouts else None
+                        str(running_adverse_total / len(trace_markouts))
+                        if trace_markouts else None
                     ),
                     "toxicity_adjustment_fraction": str(step.toxicity_fraction),
                     "new_markout_count": len(markout_values),
@@ -382,8 +386,8 @@ def run_one(
                 "drawdown_fraction": str(final_drawdown),
                 "cumulative_spread_capture": str(trace_spread_capture),
                 "average_adverse_markout_fraction": (
-                    str(sum(running_adverse_markouts, Decimal(0)) / len(running_adverse_markouts))
-                    if running_adverse_markouts else None
+                    str(running_adverse_total / len(trace_markouts))
+                    if trace_markouts else None
                 ),
                 "toxicity_adjustment_fraction": None,
                 "new_markout_count": 0,
@@ -439,7 +443,7 @@ def run_one(
         "net_pnl_after_fees": str(net_pnl),
         "fees_paid": str(actual_portfolio.fees_paid),
         "event_sharpe": round(event_sharpe, 6),
-        "sharpe_assumption": "unannualized per-event returns; sample standard deviation; sqrt(event_count) scaling",
+        "sharpe_assumption": "unannualized equity returns with terminal settlement; sample standard deviation; sqrt(return_count) scaling",
         "maximum_drawdown_fraction": round(max_drawdown, 8),
         "maximum_daily_loss": str(
             max(Decimal(0), INITIAL_CASH - min(equity_decimal_path))
@@ -472,8 +476,10 @@ def run_one(
         "average_ack_latency_ms": _mean_ms(ack_latencies),
         "p50_ack_latency_ms": _percentile_ms(ack_latencies, 0.50),
         "p95_ack_latency_ms": _percentile_ms(ack_latencies, 0.95),
+        "p99_ack_latency_ms": _percentile_ms(ack_latencies, 0.99),
         "average_fill_report_latency_ms": _mean_ms(fill_latencies),
         "p95_fill_report_latency_ms": _percentile_ms(fill_latencies, 0.95),
+        "p99_fill_report_latency_ms": _percentile_ms(fill_latencies, 0.99),
         "open_orders_at_end": len(execution.active_orders),
         "quote_attempts": intent_count,
         "fills": counters.fills,
@@ -482,11 +488,12 @@ def run_one(
             "network_ack_latency_ns": [exchange_config.minimum_ack_latency_ns, exchange_config.maximum_ack_latency_ns],
             "partial_fills": True,
             "queue_position_model": "none; marketable simulated aggressor flow can fill displayed passive orders",
+            "quote_uptime_definition": "fraction of market events with at least one executable resting venue order after processing",
             "data_source": "seeded synthetic top-of-book generator",
         },
     }
     if include_timeseries:
-        report["trace_schema_version"] = 1
+        report["trace_schema_version"] = 2
         report["trace"] = {
             "kind": "synthetic_simulation",
             "source": "SimulatedExchange portfolio, fills and live orders, MarketState, and TradingDecision",
@@ -531,7 +538,7 @@ def run_evaluation(event_count: int = 150) -> dict[str, object]:
             selected = [run for run in runs if run["phase"] == phase and run["variant"] == name]
             summaries[f"{phase}:{name}"] = _summarize(selected)
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "environment_python": sys.version.split()[0],
         "event_count_per_run": event_count,
         "development_seeds": list(DEVELOPMENT_SEEDS),
@@ -569,6 +576,7 @@ def _summarize(runs: list[dict[str, object]]) -> dict[str, object]:
         "quote_uptime_fraction",
         "cancellation_rate",
         "p95_ack_latency_ms",
+        "p99_ack_latency_ms",
     )
     summary: dict[str, object] = {"runs": len(runs)}
     for key in keys:

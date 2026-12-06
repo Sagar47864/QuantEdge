@@ -8,7 +8,11 @@ from pathlib import Path
 
 from market_maker.backtesting.evaluator import run_one, strategy_variants, write_evaluation
 from market_maker.backtesting.scenarios import ScenarioKind
-from market_maker.analytics.dashboard import DEFAULT_AUTH_DATABASE, serve_dashboard
+from market_maker.analytics.dashboard import (
+    DEFAULT_AUTH_DATABASE,
+    DEFAULT_BENCHMARK_REPORT,
+    serve_dashboard,
+)
 
 
 def main() -> None:
@@ -32,6 +36,8 @@ def main() -> None:
         help="dashboard loopback address (public interfaces are rejected)",
     )
     parser.add_argument("--port", type=int, default=8765, help="dashboard port")
+    parser.add_argument("--benchmark-report", type=Path, default=DEFAULT_BENCHMARK_REPORT,
+                        help="evaluation JSON shown in the dashboard")
     parser.add_argument(
         "--auth-db",
         type=Path,
@@ -52,7 +58,7 @@ def main() -> None:
         parser.error("--dashboard cannot be combined with --benchmark")
 
     if args.benchmark:
-        output_path = args.output or Path("tests/results/quantitative_evaluation.json")
+        output_path = args.output or DEFAULT_BENCHMARK_REPORT
         report = write_evaluation(output_path, event_count=args.events)
         print(
             json.dumps(
@@ -79,7 +85,9 @@ def main() -> None:
         toxicity_config=toxicity,
         include_timeseries=True,
     )
-    output_path = args.output or Path("tests/results/sample_run.json")
+    output_path = args.output or (
+        Path("data/dashboard_run.json") if args.dashboard else Path("tests/results/sample_run.json")
+    )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     summary = {key: value for key, value in result.items() if key not in {"timeseries", "executions", "markouts"}}
@@ -91,6 +99,7 @@ def main() -> None:
             host=args.host,
             port=args.port,
             auth_database_path=args.auth_db,
+            benchmark_path=args.benchmark_report,
         )
 
 

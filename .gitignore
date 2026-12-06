@@ -8,3 +8,5 @@ build/
 dist/
 data/*.sqlite3
 data/*.sqlite3-*
+data/dashboard_run.json
+.hypothesis/

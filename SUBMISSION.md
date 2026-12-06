@@ -1,36 +1,38 @@
-# Yubi Engineering Campus Challenge — Problem 3
+# Yubi Engineering Campus Challenge · Problem 3
 
-## 1. Candidate details
+- Candidate name: [enter name]
+- College roll ID: [enter roll ID]
+- Repository: https://github.com/Sagar47864/QuantEdge-
+- Submitted revision: [enter the commit SHA selected for submission]
 
-- Name: [candidate name]
-- Email / registration ID: [candidate details]
-- Repository: [repository URL]
-- Submitted revision: [final commit SHA]
+## 1. Problem definition
 
-## 2. Problem and approach
+Build an adaptive market maker that quotes a synthetic order book under inventory, loss, liquidity, and execution constraints. Evaluate the strategy against a fixed spread baseline using reproducible market regimes.
 
-This submission implements an offline market-making system. The strategy combines order-book imbalance and microprice signals with inventory-aware reservation pricing. It widens quotes for volatility and adverse-selection risk and rounds all prices and sizes to venue increments.
+## 2. Approach and use case
 
-## 3. System design
+The strategy derives fair value from mid, microprice, imbalance, and momentum. An inventory-aware reservation price shifts the quote center. Volatility and observed adverse markouts widen quotes, while inventory affects size. Prices and sizes follow the instrument increments. A local simulator supplies seeded market events and models fills, simulated fees and venue faults.
 
-The system is split into market state, strategy, risk, execution, backtesting, and analytics modules under `src/market_maker/`. Strategy output is passed through a pre-trade risk gate before the execution lifecycle can submit it. A portfolio ledger tracks cash, positions, fees, realized PnL, equity, and marks. Deterministic idempotency keys and execution-ID deduplication protect order and fill processing.
+## 3. User interface
 
-## 4. Risk and execution safeguards
+Market replay runs the selected scenario and strategy, overlays fixed spread P&L, and lets users inspect the price and quote timeline. Executions & risk joins each fill to its matured markout, with inventory, drawdown and CSV export. Run report presents scenario-by-strategy comparisons, matched seed results and simulator assumptions. Local access uses an arithmetic CAPTCHA and an SQLite account with a salted password hash.
 
-Checks cover stale data and quotes, order quantity and notional, projected position including open orders, gross exposure, concentration, order and cancellation rates, daily loss, drawdown, and the kill switch. The local adapter models acknowledgements, cancels, partial fills, duplicate reports, rejects, latency, disconnections, and reconciliation. It is a synthetic adapter and is not presented as Yubi protocol integration.
+## 4. Architecture and technical implementation
 
-## 5. Evaluation method
+The pipeline separates market state, strategy, risk, execution, the portfolio ledger, and analytics. Strategy quotes pass through pre-trade validation before reaching the exchange adapter. The simulator produces trace artifacts consumed by the dashboard. Install and run commands are in the README. The Docker entry point runs the seeded sample scenario as a non-root user.
 
-The evaluator compares fixed, inventory-aware, microprice-aware, and full strategies, including ablations, over seeded synthetic development and holdout regimes. It records net/gross PnL, fees, drawdown, daily loss, fill/reject rates, spread capture, inventory, holding time, adverse markout, quote uptime, cancels, event ordering, and simulated latency. Seeds and scenario definitions are versioned in the repository.
+## 5. Invariants, concurrency and edge conditions
 
-## 6. Results
+Risk checks include price increments, projected exposure including pending cancels, market freshness, order rates, daily loss, and drawdown. Deterministic order keys and execution ID deduplication protect the ledger. Tests cover partial fills, disconnects, out-of-order execution events, reconciliation, stale market data, loss limits, and kill-switch behavior. The dashboard serializes local replay requests and leaves the saved trace artifact available during replay.
 
-Final suite: `.venv\Scripts\uv.exe run --locked pytest -q` — **71 passed, 4 subtests passed**. Compilation, `pip check`, `uv lock --check`, and `uv sync --locked --all-groups` also passed. The 208-run, 200-event evaluation was byte-for-byte reproducible (SHA-256 `0711427B5CFD5F7B2E5B15E4BA68EA0DB8130723281216CE3D3FD0B895944088`). On its 14 synthetic out-of-sample complete-strategy runs, mean net PnL was `-1.83520246` (range `-14.687441` to `1.749469`); the fixed-spread baseline mean was `-2.60233963`. These results are simulator-specific and do not establish profitability. The sample CLI completed in 0.286 seconds. Docker image build and container run passed after installing the missing WSL prerequisite; the container processed 200 events, returned net PnL `5.1030414`, and finished with zero open orders.
+## 6. Empirical benchmarks
 
-## 7. Limits and next steps
+The 208-run evaluation covered eight variants, 13 regimes, two seeds per phase, and 200 events per run. In 14 matched holdout runs, the full strategy averaged −$1.84 net P&L versus −$2.60 for fixed spread, finishing ahead in 11 pairs. The full strategy trailed by $3.76 on average in the two regime change holdouts. Two Python 3.14.7 runs produced byte-identical evaluation JSON. The seed-42 sample returned $5.1030414 net with 13 fills and zero open orders. The complete suite passed with 74 tests and four subtests. The Docker build and run passed.
 
-No official tournament simulator, exchange contract, or historical dataset was available in this workspace. Fill/queue behavior, market impact, and latency are simplified. Therefore, the evaluation validates software behavior under stated assumptions only. Before live or tournament integration, the adapter and all scoring assumptions must be checked against the official specification and simulator.
+## 7. Tradeoffs and scalability
 
-## 8. AI assistance disclosure
+The simulator uses a simplified top-of-book liquidity and fill model. Paired runs use the same generated market events; different orders can consume different random draws at the venue. The official Yubi protocol and simulator were unavailable in the workspace. Simulated transport timing and this small holdout sample do not establish live performance or tournament compatibility.
 
-OpenAI Codex (GPT-6) assisted with implementation suggestions, tests, documentation, and audit. Stage 1 review corrected Decimal log-return underflow, partial state mutation, ambient Decimal precision dependence, float contamination in OFI, extreme arithmetic handling, and missing configuration bounds. Stage 2 review replaced division-based tick/lot flooring with exact integer-ratio rounding. Stage 3/4 review separated venue actions from client report delivery, prevented fills before venue acceptance and on stale data, applied elapsed time during reconnect, monitored reconciled exposure, counted reconciled fills, and included final fills in backtest metrics. Test-oracle corrections and assumptions are documented in code/tests and this submission. The authors remain responsible for verifying all mathematics, assumptions, results, and tournament compliance.
+## 8. Mandatory AI assistance audit
+
+OpenAI Codex assisted with architecture, implementation, tests, debugging, and documentation. The engineering team is responsible for checking the resulting implementation and claims. Verified defects, corrections, and the associated checks are in [AI_ASSISTANCE_LOG.md](AI_ASSISTANCE_LOG.md).

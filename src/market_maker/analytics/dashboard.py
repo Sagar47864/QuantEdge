@@ -22,6 +22,8 @@ CAPTCHA_TTL = timedelta(minutes=5)
 MAX_REQUEST_BYTES = 16_384
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 DEFAULT_AUTH_DATABASE = Path("data/dashboard_users.sqlite3")
+DEFAULT_BENCHMARK_REPORT = Path("tests/results/quantitative_evaluation.json")
+MAX_REPLAY_EVENTS = 1000
 
 
 def _utc_now() -> datetime:
@@ -69,14 +71,31 @@ def create_dashboard_server(
     host: str = "127.0.0.1",
     port: int = 8765,
     auth_database_path: Path = DEFAULT_AUTH_DATABASE,
+    benchmark_path: Path = DEFAULT_BENCHMARK_REPORT,
 ) -> ThreadingHTTPServer:
     """Serve simulator output behind a local CAPTCHA and password login."""
     if not _is_loopback(host):
         raise ValueError("Dashboard authentication is only served on a loopback address.")
     result_path = Path(data_path).resolve()
+    evaluation_path = Path(benchmark_path).resolve()
     database_path = Path(auth_database_path).resolve()
     _initialize_database(database_path)
-    html = files("market_maker.analytics").joinpath("dashboard.html").read_bytes()
+    from market_maker.backtesting.evaluator import run_one, strategy_variants
+    from market_maker.backtesting.scenarios import ScenarioKind
+
+    resources = files("market_maker.analytics")
+    assets = {
+        route: (kind, resources.joinpath(name).read_bytes())
+        for route, kind, name in (
+            ("/", "text/html", "dashboard.html"),
+            ("/dashboard.css", "text/css", "dashboard.css"),
+            ("/dashboard.js", "text/javascript", "dashboard.js"),
+            ("/charts.js", "text/javascript", "charts.js"),
+        )
+    }
+    variants = strategy_variants()
+    scenarios = tuple(item.value for item in ScenarioKind)
+    replay_slot = threading.BoundedSemaphore(1)
     auth_lock = threading.RLock()
     captchas: dict[str, tuple[int, str, datetime]] = {}
     sessions: dict[str, tuple[str, datetime]] = {}
@@ -110,7 +129,7 @@ def create_dashboard_server(
         return (
             allowed_ip == client_ip
             and expiry > _utc_now()
-            and hmac.compare_digest(str(expected), answer.strip())
+            and str(expected) == answer.strip()
         )
 
     def create_session(username: str) -> str:
@@ -144,8 +163,11 @@ def create_dashboard_server(
 
         def do_GET(self) -> None:  # noqa: N802 - stdlib handler API
             route = urlsplit(self.path).path
-            if route in {"/", "/index.html"}:
-                self._send(200, "text/html; charset=utf-8", html)
+            if route == "/index.html":
+                route = "/"
+            if route in assets:
+                kind, data = assets[route]
+                self._send(200, f"{kind}; charset=utf-8", data)
                 return
             if route == "/health":
                 self._send_json(200, {"status": "ok"})
@@ -169,18 +191,27 @@ def create_dashboard_server(
                     {"authenticated": session is not None, "username": session[1] if session else None},
                 )
                 return
-            if route == "/api/run":
-                if session_user(self.headers.get("Cookie")) is None:
+            if route in {"/api/run", "/api/benchmark", "/api/replay/options"}:
+                if not self._signed_in():
                     self._send_json(401, {"error": "Sign in to view simulation output."})
                     return
-                try:
-                    payload = result_path.read_bytes()
-                    json.loads(payload)
-                except FileNotFoundError:
-                    self._send_json(404, {"error": f"Simulation output not found: {result_path}"})
+                if route == "/api/replay/options":
+                    self._send_json(200, {
+                        "scenarios": scenarios,
+                        "variants": list(variants),
+                        "maximum_events": MAX_REPLAY_EVENTS,
+                    })
                     return
-                except (OSError, json.JSONDecodeError) as exc:
-                    self._send_json(500, {"error": f"Unable to read simulation output: {exc}"})
+                path = result_path if route == "/api/run" else evaluation_path
+                try:
+                    payload = path.read_bytes()
+                    if not isinstance(json.loads(payload), dict):
+                        raise ValueError("Expected a JSON object.")
+                except FileNotFoundError:
+                    self._send_json(404, {"error": f"Output not found: {path}"})
+                    return
+                except (OSError, ValueError) as exc:
+                    self._send_json(500, {"error": f"Unable to read output: {exc}"})
                     return
                 self._send(200, "application/json; charset=utf-8", payload)
                 return
@@ -222,7 +253,48 @@ def create_dashboard_server(
                     extra_headers=("Set-Cookie", "yubi_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
                 )
                 return
+            if route == "/api/replay":
+                if not self._signed_in():
+                    self._send_json(401, {"error": "Sign in to replay a scenario."})
+                    return
+                self._replay(payload)
+                return
             self._send_json(404, {"error": "Not found"})
+
+        def _signed_in(self) -> bool:
+            return session_user(self.headers.get("Cookie")) is not None
+
+        def _replay(self, payload: dict[str, object]) -> None:
+            scenario = payload.get("scenario")
+            variant = payload.get("variant")
+            seed = payload.get("seed")
+            events = payload.get("events")
+            if not (
+                isinstance(scenario, str) and scenario in scenarios
+                and isinstance(variant, str) and variant in variants
+                and type(seed) is int and -(2**53 - 1) <= seed <= 2**53 - 1
+                and type(events) is int and 10 <= events <= MAX_REPLAY_EVENTS
+            ):
+                self._send_json(400, {"error": "Choose a known scenario and strategy, a safe integer seed, and 10–1000 events."})
+                return
+            if not replay_slot.acquire(blocking=False):
+                self._send_json(429, {"error": "A replay is already running. Try again when it finishes."})
+                return
+            try:
+                reports = {}
+                for name in dict.fromkeys((variant, "fixed_spread_baseline")):
+                    strategy, toxicity = variants[name]
+                    reports[name] = run_one(
+                        phase="replay", kind=ScenarioKind(scenario), seed=seed, event_count=events,
+                        variant_name=name, strategy_config=strategy, toxicity_config=toxicity,
+                        include_timeseries=True,
+                    )
+                self._send_json(200, {
+                    "run": reports[variant],
+                    "baseline": reports["fixed_spread_baseline"] if variant != "fixed_spread_baseline" else None,
+                })
+            finally:
+                replay_slot.release()
 
         def _read_json(self) -> dict[str, object]:
             if not self.headers.get("Content-Type", "").lower().startswith("application/json"):
@@ -248,12 +320,13 @@ def create_dashboard_server(
             if not isinstance(password, str) or not 12 <= len(password) <= 1024:
                 self._send_json(400, {"error": "Use a password between 12 and 1024 characters."})
                 return
-            if not isinstance(confirm, str) or not hmac.compare_digest(password, confirm):
+            if password != confirm:
                 self._send_json(400, {"error": "The passwords do not match."})
                 return
             with auth_lock:
                 try:
                     with sqlite3.connect(database_path, timeout=5) as connection:
+                        connection.execute("BEGIN IMMEDIATE")
                         if connection.execute("SELECT 1 FROM dashboard_users LIMIT 1").fetchone():
                             self._send_json(409, {"error": "An account is already set up. Sign in instead."})
                             return
@@ -357,10 +430,12 @@ def serve_dashboard(
     host: str = "127.0.0.1",
     port: int = 8765,
     auth_database_path: Path = DEFAULT_AUTH_DATABASE,
+    benchmark_path: Path = DEFAULT_BENCHMARK_REPORT,
 ) -> None:
     """Serve the dashboard until interrupted by the user."""
     server = create_dashboard_server(
-        data_path, host=host, port=port, auth_database_path=auth_database_path
+        data_path, host=host, port=port, auth_database_path=auth_database_path,
+        benchmark_path=benchmark_path,
     )
     address, actual_port = server.server_address[:2]
     print(f"Dashboard: http://{address}:{actual_port}/  (Ctrl+C to stop)", flush=True)

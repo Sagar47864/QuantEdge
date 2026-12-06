@@ -216,13 +216,7 @@ def create_dashboard_server(
                 self._send_json(200, {"status": "ok"})
                 return
             if route == "/api/auth/status":
-                self._send_json(
-                    200,
-                    {
-                        "setup_required": not account_exists(),
-                        "database_path": str(database_path),
-                    },
-                )
+                self._send_json(200, {"setup_required": not account_exists()})
                 return
             if route == "/api/auth/captcha":
                 self._send_json(200, create_captcha(self.client_address[0]))
@@ -251,10 +245,10 @@ def create_dashboard_server(
                     if not isinstance(json.loads(payload), dict):
                         raise ValueError("Expected a JSON object.")
                 except FileNotFoundError:
-                    self._send_json(404, {"error": f"Output not found: {path}"})
+                    self._send_json(404, {"error": "The selected simulation or benchmark output is missing."})
                     return
-                except (OSError, ValueError) as exc:
-                    self._send_json(500, {"error": f"Unable to read output: {exc}"})
+                except (OSError, ValueError):
+                    self._send_json(500, {"error": "The selected output could not be read as a JSON object."})
                     return
                 self._send(200, "application/json; charset=utf-8", payload)
                 return

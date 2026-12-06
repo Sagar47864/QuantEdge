@@ -16,7 +16,7 @@ const pct = value => number(value) === null ? "—" : format(number(value) * 100
 const basis = value => number(value) === null ? "—" : format(number(value) * 10000, 4) + " bp";
 const tone = value => number(value) > 0 ? "pos" : number(value) < 0 ? "neg" : "";
 
-let run, baseline, benchmark, benchmarkError, databasePath, selectedCell, replayOptions;
+let run, baseline, benchmark, benchmarkError, selectedCell, replayOptions;
 let traceRows = [], fills = [], captchaId, authMode = "signin", signedIn = false;
 let busy = false, page = "market", authEpoch = 0;
 let returnPage = "market";
@@ -501,7 +501,7 @@ function renderReport() {
     ["Input data", assumptions?.data_source], ["Maker fee", pct(assumptions?.maker_fee_fraction)],
     ["Quote uptime definition", assumptions?.quote_uptime_definition ?? (run?.trace_schema_version === 1 ? "Legacy trace; pending orders can be counted." : "—")],
     ["Sharpe definition", run?.sharpe_assumption], ["Queue model", assumptions?.queue_position_model],
-    ["Evaluation policy", benchmark?.parameter_policy], ["Account database (SQLite)", databasePath]
+    ["Evaluation policy", benchmark?.parameter_policy]
   ]);
 }
 
@@ -604,7 +604,6 @@ byId("download-fills").addEventListener("click", () => {
 
 try {
   const [status, session] = await Promise.all([api("/api/auth/status"), api("/api/auth/session")]);
-  databasePath = status.database_path;
   if (session.authenticated) await showWorkspace(session.username);
   else {
     const requested = location.hash.slice(1);

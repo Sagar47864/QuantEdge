@@ -60,7 +60,7 @@ uv run --locked yubi-market-maker --dashboard --events 200 --seed 42 --scenario 
 
 The command writes a fresh trace to `data/dashboard_run.json` and serves it as the saved run. **Load saved run** rereads that file. Use `--output path/to/run.json` to select a different trace path, `--benchmark-report path/to/evaluation.json` to select a comparison report, or `--port` to select a port. Stop the loopback server with Ctrl+C.
 
-On first launch, create a local username and password and answer the arithmetic CAPTCHA. On later launches, select **Create account** on the sign-in page to register another username. Accounts share the simulation workspace and have individual passwords stored as salted scrypt hashes. The default SQLite database is `data/dashboard_users.sqlite3` relative to the launch directory. The server prints its absolute path at startup, and Run report displays it. Use `--auth-db path/to/accounts.sqlite3` to choose another file.
+On first launch, create a local username and password and answer the arithmetic CAPTCHA. On later launches, select **Create account** on the sign-in page to register another username. Accounts share the simulation workspace and have individual passwords stored as salted scrypt hashes. The default SQLite database is `data/dashboard_users.sqlite3` relative to the launch directory. The local server terminal prints its absolute path at startup. Use `--auth-db path/to/accounts.sqlite3` to choose another file.
 
 **Forgot your password?** Select **Forgot password?** on the sign-in page and enter your username. Expand **Get a reset code** and run the displayed command in a second PowerShell window from the project folder. For example, replace `YOUR_USERNAME` here:
 
@@ -72,7 +72,7 @@ If the server uses a custom `--auth-db`, use the same database path with this co
 
 1. **Market replay** runs any of the 13 seeded scenarios with any of the 8 strategy variants. Run a replay to overlay the fixed spread baseline, use the range controls to focus on a part of the trace, or change the quote view to inspect fair value, microprice, and reservation price. Replays stay in memory and the active run can be downloaded as JSON.
 2. **Executions & risk** plots spread capture versus signed markout for fills whose markouts matured. Filter the blotter by side, export the selection as CSV, and inspect inventory, imbalance, toxicity, capture and drawdown. Markouts are joined to fills by execution ID.
-3. **Run report** compares each strategy to fixed spread in development and holdout regimes. The matrix matches results by phase, scenario, seed and event count. Select a cell to see both P&L values for each matched seed. The page also shows active run metrics, cash and equity, model assumptions, and the SQLite account database address.
+3. **Run report** compares each strategy to fixed spread in development and holdout regimes. The matrix matches results by phase, scenario, seed and event count. Select a cell to see both P&L values for each matched seed. The page also shows active run metrics, cash and equity, and model assumptions.
 
 ![Market replay with a fixed spread overlay for seed 42](tests/results/market-replay.png)
 

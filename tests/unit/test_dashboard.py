@@ -49,8 +49,7 @@ def test_auth_gate_captcha_and_sqlite_account_lifecycle(tmp_path: Path) -> None:
     try:
         status, auth_status, _ = _request(opener, f"{base_url}/api/auth/status")
         assert status == 200
-        assert auth_status["setup_required"] is True
-        assert auth_status["database_path"] == str(database_path.resolve())
+        assert auth_status == {"setup_required": True}
         status, _, _ = _request(opener, f"{base_url}/api/run")
         assert status == 401
 

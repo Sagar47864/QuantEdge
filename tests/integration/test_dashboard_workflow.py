@@ -74,8 +74,9 @@ def test_simulation_auth_and_three_page_dashboard_workflow(tmp_path: Path, monke
     opener = build_opener(HTTPCookieProcessor(CookieJar()))
     try:
         status, auth = _request(opener, f"{base_url}/api/auth/status")
-        assert status == 200 and auth["setup_required"] is True
-        assert auth["database_path"] == str(auth_database.resolve())
+        assert status == 200 and auth == {"setup_required": True}
+        database_route = f"{base_url}/data/{auth_database.name}"
+        assert _request(opener, database_route) == (404, {"error": "Not found"})
         status, _ = _request(opener, f"{base_url}/api/run")
         assert status == 401
         for endpoint in ("/api/replay/options", "/api/benchmark"):
@@ -92,7 +93,9 @@ def test_simulation_auth_and_three_page_dashboard_workflow(tmp_path: Path, monke
                                     ("charts.js", "text/javascript")):
             with opener.open(f"{base_url}/{asset}") as response:
                 assert response.headers.get_content_type() == content_type
-                assert response.read()
+                content = response.read()
+                assert content and str(auth_database).encode() not in content
+                assert b"Account database (SQLite)" not in content
 
         captcha_id, answer = _captcha(opener, base_url)
         status, account = _request(
@@ -102,6 +105,8 @@ def test_simulation_auth_and_three_page_dashboard_workflow(tmp_path: Path, monke
             payload={"username": "sagar", "password": "local-dashboard-example-passphrase", "confirm_password": "local-dashboard-example-passphrase", "captcha_id": captcha_id, "captcha_answer": answer},
         )
         assert status == 200 and account["authenticated"] is True
+        assert _request(opener, f"{base_url}/api/auth/status") == (200, {"setup_required": False})
+        assert _request(opener, database_route) == (404, {"error": "Not found"})
         status, served = _request(opener, f"{base_url}/api/run")
         assert status == 200
         assert served["timeseries"] == rows
